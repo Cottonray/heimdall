@@ -103,3 +103,22 @@ Appium 쪽 숫자는 두 측정 사이에 크게 흔들렸다. Rust 쪽은 거�
 - 스크롤해서 찾기(`scrollIntoView`), 길게 누르기, 앱 실행·초기화.
 - adb 바이너리 대신 adb 통신 규약을 직접 쓰는 일. 지금은 `adb` 명령을 부른다.
 - 웹(Playwright 자리). CDP를 직접 쓰는 `cdp` 크레이트로 따로 만든다.
+
+## 윈도우에서 에뮬레이터를 쓸 수 있나 — `windows/check-emulator.ps1`
+
+설치 없이(파일 복사만으로) 안드로이드 에뮬레이터가 도는 PC 인지 본다. 관리자 권한이 필요 없고 아무것도 켜지 않는다.
+옆에 공식 압축 파일(emulator · platform-tools · x86 시스템 이미지)을 두면 `%LOCALAPPDATA%\emu-check` 에 풀어 쓴다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File check-emulator.ps1            # 윈도우 기능 · accel-check
+powershell -ExecutionPolicy Bypass -File check-emulator.ps1 -BootTest  # 가속 없이 실제 부팅까지
+```
+
+2026-12-16 실측(Windows Server 2025 · Hyper-V 켜짐 · 하이퍼바이저 플랫폼 꺼짐 · 에뮬레이터 37.4.3):
+accel-check 종료 코드 6, 가속 없는 부팅은 QEMU 가 뜬 뒤 20 분 동안 CPU 2 초로 **진행하지 않았다**.
+하이퍼바이저 플랫폼(WHPX)을 켤 수 없는 PC 에서는 에뮬레이터를 못 쓴다고 본다. 그 밖에 알아낸 것:
+
+- 에뮬레이터 37 은 `ANDROID_I_WANT_MY_TCG=yes` 가 없으면 `-accel off` 를 거부한다.
+- 데이터 파티션 크기와 상관없이 AVD 자리에 약 7.2 GB 가 비어 있어야 시작한다.
+- 시스템 이미지는 SDK 폴더 안 `system-images\…` 자리에서만 찾는다(스크립트가 정션을 건다).
+- `%TEMP%` 에 풀어 둔 실행 파일이 사라진 PC 가 있었다. 그래서 `%LOCALAPPDATA%` 에 푼다.
