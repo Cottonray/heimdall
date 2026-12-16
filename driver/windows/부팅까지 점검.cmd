@@ -1,5 +1,0 @@
-@echo off
-chcp 65001 >nul
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0check-emulator.ps1" -BootTest
-echo.
-pause
