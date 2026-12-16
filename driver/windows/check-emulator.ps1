@@ -91,7 +91,10 @@ if ($EmulatorDir -ne "" -and (Test-Path (Join-Path $EmulatorDir "emulator.exe"))
     $pt = Unpack "platform-tools*windows*.zip" "sdk" "platform-tools\adb.exe"   # 에뮬레이터 옆
 }
 if ($BootTest -and $SystemImageDir -eq "") {
-    $u = Unpack "x86*.zip" "image" ""
+    # Android 9(x86-28) 은 에뮬레이터 37 에서 부팅 직후 커널 패닉(goldfish_dma_mmap)이 난다 (2026-12-16 실측).
+    # x86_64 최신 이미지를 먼저 고른다.
+    $u = Unpack "x86_64-*.zip" "image" ""
+    if (-not $u) { $u = Unpack "x86-*.zip" "image" "" }
     if ($u) {
         $img = Get-ChildItem $u -Recurse -Filter system.img -File | Select-Object -First 1
         if ($img) { $SystemImageDir = $img.DirectoryName }
@@ -122,7 +125,7 @@ if ($EmulatorDir -ne "") {
     }
 }
 
-# ── 3. 가속 없이 부팅 ──
+# ── 3. 실제 부팅 ──
 if ($BootTest) {
     if ($EmulatorDir -eq "" -or $SystemImageDir -eq "") {
         Say "-BootTest 에는 -EmulatorDir 와 -SystemImageDir(system.img 가 든 폴더)가 필요하다"
@@ -154,18 +157,24 @@ if ($BootTest) {
         # (2026-12-16 실측: "Software CPU emulation (-accel off) is not supported").
         $env:ANDROID_I_WANT_MY_TCG = "yes"
         $adb = Join-Path (Split-Path $EmulatorDir) "platform-tools\adb.exe"
-        Say "## 가속 없이 부팅 ($abi, 최대 $BootTimeoutSec 초)"
+        # accel-check 가 통과하면 가속(WHPX)으로, 아니면 소프트웨어로 부팅해 본다
+        $accelArg = if ($accel -eq 0) { "on" } else { "off" }
+        $mode = if ($accel -eq 0) { "가속(WHPX)으로" } else { "가속 없이" }
+        Say "## $mode 부팅 ($abi, 최대 $BootTimeoutSec 초)"
         $log = Join-Path $root "emulator.log"
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $p = Start-Process (Join-Path $EmulatorDir "emulator.exe") -PassThru -WindowStyle Hidden `
-            -ArgumentList "-avd t -accel off -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -port 5590 -wipe-data -verbose" `
+            -ArgumentList "-avd t -accel $accelArg -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -port 5584 -wipe-data -verbose" `
             -RedirectStandardOutput $log -RedirectStandardError "$log.err"
         $result = "시간 초과"
         while ($sw.Elapsed.TotalSeconds -lt $BootTimeoutSec) {
             Start-Sleep 5
             if ($p.HasExited) { $result = "에뮬레이터가 스스로 끝났다 (아래 log 참고)"; break }
             if (Test-Path $adb) {
-                $b = (& $adb -s emulator-5590 shell getprop sys.boot_completed 2>$null) -join ""
+                # adb 가 기기를 잡고 응답하지 않는 일이 있어 10 초 안에 답이 없으면 다음 차례로 넘긴다
+                $j = Start-Job { & $using:adb -s emulator-5584 shell getprop sys.boot_completed 2>$null }
+                $b = if (Wait-Job $j -Timeout 10) { (Receive-Job $j) -join "" } else { "" }
+                Remove-Job $j -Force
                 if ($b.Trim() -eq "1") { $result = "부팅 완료"; break }
             }
         }
@@ -177,7 +186,8 @@ if ($BootTest) {
             Say ("  qemu CPU 사용 {0:N0} 초 / 경과 {1:N0} 초" -f $q.CPU, $sw.Elapsed.TotalSeconds)
             # 2026-12-16 실측(Windows Server 2025 · Hyper-V 켜짐 · 에뮬레이터 37.4.3): QEMU 메인 루프까지
             # 올라온 뒤 20 분 동안 CPU 2 초. 소프트웨어 에뮬레이션이 실행되지 않고 멈춰 있었다.
-            if ($result -eq "시간 초과" -and $q.CPU -lt $sw.Elapsed.TotalSeconds * 0.05) { $result = "멈춤 - 가속 없이는 진행하지 않는다" }
+            # WHPX 에서는 게스트 CPU 시간이 qemu 프로세스에 잡히지 않으므로 가속 없을 때만 본다
+            if ($accelArg -eq "off" -and $result -eq "시간 초과" -and $q.CPU -lt $sw.Elapsed.TotalSeconds * 0.05) { $result = "멈춤 - 가속 없이는 진행하지 않는다" }
         }
         if (-not (Test-Path $adb)) { Say "  (platform-tools\adb.exe 가 에뮬레이터 폴더 옆에 없어 부팅 완료를 못 잰다)" }
         # 마지막 줄은 대개 설정 목록이라 쓸모가 없다. 오류 줄을 먼저 보이고, 로그 전체는 결과 파일 옆에 남긴다.
@@ -188,7 +198,7 @@ if ($BootTest) {
         Get-Content $log, "$log.err" -ErrorAction SilentlyContinue | Set-Content $keep -Encoding UTF8
         Say "  에뮬레이터 로그 전체: $keep"
         if (-not $p.HasExited) {
-            if (Test-Path $adb) { & $adb -s emulator-5590 emu kill 2>$null | Out-Null; Start-Sleep 3 }
+            if (Test-Path $adb) { $j = Start-Job { & $using:adb -s emulator-5584 emu kill 2>$null }; Wait-Job $j -Timeout 10 | Out-Null; Start-Sleep 3 }
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             Get-Process qemu-system* -ErrorAction SilentlyContinue | Stop-Process -Force
         }
@@ -213,7 +223,7 @@ if ($accel -eq 0) {
     Say "    Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All"
     Say "  못 켜면: 가속 없는 부팅(-BootTest 로 시간 확인) 또는 KVM 서버의 에뮬레이터를 화면만 받아 쓰기."
 }
-if ($bootResult) { Say "가속 없는 부팅: $bootResult (위 시간 참고)" }
+if ($bootResult) { Say "$mode 부팅: $bootResult (위 시간 참고)" }
 Say ""
 Say "풀어 둔 파일은 $work 에 있다. 다 봤으면 지워도 된다."
 Say "결과 파일: $report"

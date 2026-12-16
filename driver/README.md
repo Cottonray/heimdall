@@ -114,10 +114,18 @@ powershell -ExecutionPolicy Bypass -File check-emulator.ps1            # 윈도�
 powershell -ExecutionPolicy Bypass -File check-emulator.ps1 -BootTest  # 가속 없이 실제 부팅까지
 ```
 
-2026-12-16 실측(Windows Server 2025 · Hyper-V 켜짐 · 하이퍼바이저 플랫폼 꺼짐 · 에뮬레이터 37.4.3):
-accel-check 종료 코드 6, 가속 없는 부팅은 QEMU 가 뜬 뒤 20 분 동안 CPU 2 초로 **진행하지 않았다**.
-하이퍼바이저 플랫폼(WHPX)을 켤 수 없는 PC 에서는 에뮬레이터를 못 쓴다고 본다. 그 밖에 알아낸 것:
+2026-12-16 실측(Windows Server 2025 · Ryzen 7 4700U · Hyper-V 켜짐 · 에뮬레이터 37.4.3):
 
+| 하이퍼바이저 플랫폼 | accel-check | 부팅 |
+|---|---|---|
+| 꺼짐 | 6 | 가속 없이 띄우면 QEMU 가 20 분 동안 진행하지 않는다 — **못 쓴다** |
+| 켬(관리자 + 재부팅) | 0 | Android 16(x86_64) 첫 부팅 183 초 · 설정 열기·UI 덤프·스크린샷 동작 |
+
+WHPX 를 켤 수 있는 PC 라면 파일 복사만으로 에뮬레이터를 쓸 수 있다. 그 밖에 알아낸 것:
+
+- Android 9(x86-28) 이미지는 부팅을 마친 직후 `goldfish_dma_mmap` 커널 패닉이 난다(GPU 모드와 무관). 키트는 Android 16 을 쓴다.
+- adb 포트는 5555~5586 안이어야 한다. 밖이면 `device` 로 잡혀도 `shell` 이 응답하지 않는다.
+- WHPX 에서는 게스트 CPU 시간이 qemu 프로세스에 잡히지 않는다(진행 판정에 못 쓴다).
 - 에뮬레이터 37 은 `ANDROID_I_WANT_MY_TCG=yes` 가 없으면 `-accel off` 를 거부한다.
 - 데이터 파티션 크기와 상관없이 AVD 자리에 약 7.2 GB 가 비어 있어야 시작한다.
 - 시스템 이미지는 SDK 폴더 안 `system-images\…` 자리에서만 찾는다(스크립트가 정션을 건다).
